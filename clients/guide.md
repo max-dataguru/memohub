@@ -25,6 +25,11 @@ arguments are JSON with parameter names (`p_also` is a JSON array of strings); h
 `not_member`: the user has no access, tell them.
 Show `{"ok": false, ...}` errors to the user or fix the input by the `hint`; never work around them
 with direct SQL.
+**Say who is reading:** start every execute_sql call that reads (`search`, `multi_search`,
+`recent`, `get`, `by_chat`, `graph`) with `set local memohub.client = '<client>';` in the same
+call, where `<client>` is your `source` (`claude` · `claude-code` · `chatgpt` · `codex`), plus
+`/<device>` when known (`claude/iphone`). The database logs only the client, the time and the
+number of results, never the query. Not needed in the RPC API.
 
 | Function | Purpose |
 |---|---|

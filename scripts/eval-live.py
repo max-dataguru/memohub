@@ -64,7 +64,7 @@ def main():
   'ft', (select coalesce(jsonb_agg(x->>'id'), '[]') from jsonb_array_elements(memohub.search(v.q, p_limit => 10)->'items') x),
   'hy', (select coalesce(jsonb_agg(x->>'id'), '[]') from jsonb_array_elements(
           memohub.search(v.q, null, null, null, 10, false, v.e, %s)->'items') x))) as r
-from (values %s) v(i, q, e)""" % (lit(MODEL), rows)
+from (values %s) v(i, q, e), (select set_config('memohub.client', 'eval', true)) c""" % (lit(MODEL), rows)
         for r in run_sql(t, sql):
             q = qs[r["i"]]
             ranks[r["i"]] = {m: (r[m].index(q["id"]) + 1 if q["id"] in r[m] else None) for m in ("ft", "hy")}
