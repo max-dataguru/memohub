@@ -188,6 +188,20 @@ class ModelUnavailable(RuntimeError):
 AUTH_ERROR = re.compile(r"authenticat|log ?in|setup-token|oauth|unauthori[sz]ed|\b401\b", re.I)
 
 
+def claude_env():
+    """Environment for claude -p. launchd jobs cannot renew the interactive login, so a long-lived
+    token from `claude setup-token` can be kept in ~/.memohub/claude.token (mode 600)."""
+    env = dict(os.environ)
+    path = os.path.join(HOME, "claude.token")
+    if not env.get("CLAUDE_CODE_OAUTH_TOKEN") and os.path.exists(path):
+        if os.stat(path).st_mode & 0o077:
+            raise ModelUnavailable("claude.token is readable by others: chmod 600 it")
+        token = open(path, encoding="utf-8").read().strip()
+        if token:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    return env
+
+
 def ask_claude(model, system, user):
     cwd = os.path.join(STATE, "claude-cwd")
     os.makedirs(cwd, exist_ok=True)
@@ -195,7 +209,7 @@ def ask_claude(model, system, user):
                         "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                         "--no-session-persistence", "--output-format", "json",
                         "--json-schema", json.dumps(SCHEMA)],
-                       input=user, capture_output=True, text=True, cwd=cwd, timeout=900)
+                       input=user, capture_output=True, text=True, cwd=cwd, timeout=900, env=claude_env())
     try:
         d = json.loads(r.stdout)
     except ValueError:
@@ -448,7 +462,7 @@ def cmd_run(conf):
                 n, c = distill_chat(conf, run, p, catalog)
                 proposed, cost, chats = proposed + n, cost + c, chats + 1
             except ModelUnavailable as e:
-                error = "%s - sign in again (claude auth login, or claude setup-token for unattended runs)" % str(e)[:200]
+                error = "%s - sign in again: claude setup-token, token into ~/.memohub/claude.token (chmod 600)" % str(e)[:200]
                 log("model unavailable, run stopped: %s" % str(e)[:200])
                 break
             except Exception as e:  # noqa: BLE001 - one bad chat must not stop the run

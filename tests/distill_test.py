@@ -86,4 +86,26 @@ try:
     assert d.ask_claude("sonnet", "s", "u") == ([{"title": "t"}], 0.1)
 finally:
     _sp.run = _real
+# Token file for unattended runs: used when the env has none, refused when others can read it.
+import tempfile as _tf
+_home = _tf.mkdtemp()
+_old_home, d.HOME = d.HOME, _home
+_saved_env = os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+try:
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in d.claude_env()
+    _tok = os.path.join(_home, "claude.token")
+    with open(_tok, "w") as f:
+        f.write("tok-123\n")
+    os.chmod(_tok, 0o644)
+    try:
+        d.claude_env()
+        raise AssertionError("loose mode accepted")
+    except d.ModelUnavailable:
+        pass
+    os.chmod(_tok, 0o600)
+    assert d.claude_env()["CLAUDE_CODE_OAUTH_TOKEN"] == "tok-123"
+finally:
+    d.HOME = _old_home
+    if _saved_env is not None:
+        os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = _saved_env
 print("DISTILL OK (python %d.%d)" % sys.version_info[:2])
