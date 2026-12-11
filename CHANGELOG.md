@@ -6,12 +6,17 @@ change both databases.
 
 ## Unreleased
 
+## v0.4.0 - 2026-12-11
+
+Migration `20261211120000_read_log.sql`: deploy with `--migrate`.
+
 - CI runs once per change: on pull requests, and on pushes to `main` and release tags.
 - Read log: `search`, `multi_search`, `recent`, `get`, `by_chat` and `graph` log one row per call
   (time, function, client, number of results, never the query) in `memohub.read_log`;
   `memohub.read_stats(p_days)` summarizes it. Clients name themselves with
   `set local memohub.client = '<client>';` (guide, plugin 1.12.2, Codex plugin 1.0.8). The RPC
   read wrappers are now volatile (call them with POST). Migration `20261211120000_read_log.sql`.
+
 ## v0.3.2 - 2026-11-12
 
 - Distiller and health report: timestamps with fewer than 6 fraction digits no longer fail on the
