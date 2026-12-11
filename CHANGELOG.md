@@ -7,6 +7,14 @@ change both databases.
 ## Unreleased
 
 - CI runs once per change: on pull requests, and on pushes to `main` and release tags.
+- Distiller: a model error now logs its reason. `claude -p` reports `subtype: success` with
+  `is_error`, so since 2026-11-28 every chat logged only "claude: success" while the real cause
+  was an expired Claude Code login. A login or access error now stops the run at once with a
+  hint to sign in again (`claude auth login`, or `claude setup-token` for unattended runs),
+  instead of marking every chat failed.
+- Distiller: the model sees up to 12 related notes already in memory (`multi_search` by the
+  chat's first message, in its project when the folder names one, in this database and the
+  shared one) and is told to add to them instead of retelling them.
 ## v0.3.2 - 2026-11-12
 
 - Distiller and health report: timestamps with fewer than 6 fraction digits no longer fail on the

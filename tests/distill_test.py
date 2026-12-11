@@ -42,4 +42,48 @@ assert "project" not in cands[1]["payload"]  # another space keeps no project
 cands, dropped = d.to_candidates([dict(good, space="nope"), dict(good, sources=[]), dict(good, title=" ")],
                                  tail, catalog, None)
 assert dropped == 3 and not cands, cands
+# Related notes: the query is the first user message after the last save; the titles reach the prompt.
+assert d.pool_query(tail).startswith("Новое решение") and len(d.pool_query(tail)) <= d.POOL_QUERY_CHARS
+assert d.pool_query([{"role": "assistant", "content": "x"}]) is None
+_, _, user2 = d.build_input({"messages": msgs, "saved_titles": []},
+                            {"source": "claude-code", "project_hint": "agent_platform"}, catalog, 200000,
+                            ["Решение по базе (2026-11-01)"])
+assert "on related topics:\n- Решение по базе (2026-11-01)" in user2, user2[:600]
+assert "on related topics:\nnone" in user
+
+# Model errors: claude -p reports subtype "success" with is_error; the reason is in result.
+import json as _json
+import subprocess as _sp
+
+
+class _Done:
+    def __init__(self, out):
+        self.stdout, self.stderr = _json.dumps(out), ""
+
+
+def _fake(out):
+    return lambda *a, **k: _Done(out)
+
+
+_real = _sp.run
+try:
+    _sp.run = _fake({"is_error": True, "subtype": "success",
+                     "result": "Failed to authenticate: this login reached its time limit"})
+    try:
+        d.ask_claude("sonnet", "s", "u")
+        raise AssertionError("no error")
+    except d.ModelUnavailable as e:
+        assert "time limit" in str(e), e
+    _sp.run = _fake({"is_error": True, "subtype": "success", "result": "Prompt is too long"})
+    try:
+        d.ask_claude("sonnet", "s", "u")
+        raise AssertionError("no error")
+    except d.ModelUnavailable:
+        raise AssertionError("not an auth error")
+    except RuntimeError as e:
+        assert "Prompt is too long" in str(e), e
+    _sp.run = _fake({"is_error": False, "structured_output": {"notes": [{"title": "t"}]}, "total_cost_usd": 0.1})
+    assert d.ask_claude("sonnet", "s", "u") == ([{"title": "t"}], 0.1)
+finally:
+    _sp.run = _real
 print("DISTILL OK (python %d.%d)" % sys.version_info[:2])
