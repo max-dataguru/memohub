@@ -50,7 +50,7 @@ if [[ -n "$ollama_url" ]]; then
 fi
 
 if [[ -n "$embedding" ]]; then
-  sql="select memohub.search($(sql_lit "$query_text"), null, null, null, $limit, false, '$embedding'::extensions.vector, '$model') as r;"
+  sql="select memohub.search($(sql_lit "$query_text"), null, null, null, $limit, false, '$embedding'::extensions.vector, '$model') as r from (select set_config('memohub.client', 'codex', true)) c;"
 else
   arr="array[]::text[]"
   if [[ ${#also[@]} -gt 0 ]]; then
@@ -58,7 +58,7 @@ else
     for a in "${also[@]}"; do arr+="$(sql_lit "$a"),"; done
     arr="${arr%,}]"
   fi
-  sql="select memohub.multi_search($(sql_lit "$query_text"), $arr, p_limit => $limit) as r;"
+  sql="select memohub.multi_search($(sql_lit "$query_text"), $arr, p_limit => $limit) as r from (select set_config('memohub.client', 'codex', true)) c;"
 fi
 raw="$(supabase db query --linked --output-format json "$sql")"
 printf '%s\n' "$raw" | sed -n '/^[[{]/,$p' | jq -e '(if type == "object" then .rows else . end)[0].r'
