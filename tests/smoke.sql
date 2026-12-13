@@ -894,4 +894,51 @@ begin
   assert r->>'error' = 'sensitive_data', r::text;
 end $$;
 
+-- Read log (0.4): one row per top-level read, client from memohub.client, never in read-only.
+do $$
+declare
+  n0 bigint := (select count(*) from memohub.read_log);
+  l memohub.read_log;
+begin
+  perform set_config('memohub.client', 'Claude-Code', true);
+  perform memohub.search('Supabase');
+  select * into l from memohub.read_log order by id desc limit 1;
+  assert l.fn = 'search' and l.client = 'claude-code' and l.results is not null and l.mode is not null, row_to_json(l)::text;
+  perform memohub.multi_search('Supabase', array['бэкап', 'схема']);
+  perform memohub.recent();
+  perform memohub.get((select id from memohub.notes limit 1));
+  perform memohub.get(gen_random_uuid());
+  perform memohub.by_chat('нет-такого-чата');
+  perform memohub.graph(null, 'нет-такой-сущности');
+  assert (select count(*) from memohub.read_log) = n0 + 7, 'nested reads logged twice';
+  assert (select array_agg(fn order by id) from memohub.read_log where id > (select max(id) - 6 from memohub.read_log))
+       = array['multi_search', 'recent', 'get', 'get', 'by_chat', 'graph'];
+  assert (select results from memohub.read_log where fn = 'get' order by id desc limit 1) is null;
+  assert (select mode from memohub.read_log where fn = 'get' order by id desc limit 1) = 'error';
+  assert (select results from memohub.read_log where fn = 'by_chat' order by id desc limit 1) = 0;
+  perform set_config('memohub.client', '', true);
+  perform memohub.search('Supabase');
+  assert (select client from memohub.read_log order by id desc limit 1) like 'app:%';
+  assert memohub.read_stats(1)->'by_client' @> '[{"client":"claude-code","fn":"search"}]', memohub.read_stats(1)::text;
+  assert not has_function_privilege('authenticated', 'memohub.read_stats(int)', 'execute');
+  assert not has_table_privilege('authenticated', 'memohub.read_log', 'select');
+end $$;
+begin read only;
+select memohub.search('Supabase') is not null as read_only_search_works;
+commit;
+do $$
+begin
+  assert (select fn from memohub.read_log order by id desc limit 1) = 'search';
+  assert (select count(*) from memohub.read_log where at >= now() - interval '1 minute') > 0;
+end $$;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-0000-0000-00000000a11c","role":"authenticated"}', false);
+do $$
+declare n0 bigint := (select count(*) from memohub.read_log);
+begin
+  perform memohub_api.multi_search('RPC', array['клиент']);
+  assert (select count(*) from memohub.read_log) = n0 + 1;
+  assert (select client from memohub.read_log order by id desc limit 1) like 'api:%';
+end $$;
+select set_config('request.jwt.claims', '', false);
+
 select 'SMOKE OK' as result;

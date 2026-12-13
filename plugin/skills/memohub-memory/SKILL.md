@@ -8,7 +8,9 @@ description: The user's personal memory (memohub in Supabase). Use it when the u
 The rules for working with memory: `select memohub.guide()` (once per session, the current version
 from the database).
 
-Access is the `execute_sql` MCP tool of the memohub Supabase server, `memohub.*` functions only:
+Access is the `execute_sql` MCP tool of the memohub Supabase server, `memohub.*` functions only.
+Start every reading call with `set local memohub.client = 'claude-code';` in the same SQL (the
+read log counts reads per client, never the query):
 
 - `select memohub.multi_search('<question>', p_also => array['<variant 1>', '<variant 2>', '<variant 3>'],
   p_space => 'work', p_project => '<repo>', p_limit => 8)`: the main search, the user's question

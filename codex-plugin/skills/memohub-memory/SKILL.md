@@ -9,6 +9,7 @@ The current rules come from the database: run `select memohub.guide()` once per 
 follow the result. Access the database only through the `memohub` MCP server and `memohub.*`
 functions.
 
+- Start every reading SQL call with `set local memohub.client = 'codex';` in the same call (the read log counts reads per client, never the query).
 - For shared memory use the `memohub` MCP and `select memohub.multi_search('<question>', p_also => array['<variant 1>', '<variant 2>', '<variant 3>'], p_space => 'work', p_project => '<repo>', p_limit => 8)`: the user's question plus 2–3 rephrasings of 1–3 meaningful words each (no Russian and English mixed in one variant; the most specific name or topic and its synonyms). Search is by words: a note is found when it has every word of the variant. One precise query: `memohub.search('<keywords>', …)`. If the `memohub-private` MCP is available, use it only for clearly sensitive topics (finances, health, documents, family) and read its `memohub.guide()` first.
 - If `save` returned `possible_contradictions` (the note is already saved), check the candidates with `get`; they are hints, not a verdict. If an older note is outdated, tell the user and amend it with `supersedes`.
 - For relations use `graph(type, name)`. `entities` create `mentions` edges; explicit `relations` can be passed when saving.

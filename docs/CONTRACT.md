@@ -40,6 +40,7 @@ texts in `clients/` and the plugins are condensed versions of this file.
   | `memohub.graph(type, name, p_limit)` | an entity's relation graph and supporting notes |
   | `memohub.put_embedding(note_id, model, embedding)` | store an embedding computed by the client |
   | `memohub.storage_usage()` | storage usage |
+  | `memohub.read_stats(p_days)` | read log summary: reads per client and function, how many found something, reads per day |
   | `memohub.forget(id, confirm)` | forget a note: without `confirm`, only the list of what will go; with `true`, deletion |
   | `memohub.orphan_objects(min_age)` | Storage objects without a `memohub.files` row (for cleanup) |
   | `memohub.candidates(p_status, p_limit)` | automation candidates to review, oldest first; amendments carry `target_changed` |
@@ -47,6 +48,15 @@ texts in `clients/` and the plugins are condensed versions of this file.
   | `memohub.reject_candidate(id, p_reason)` | reject: content is wiped, the same set of sources never comes back |
   | `memohub.mark_candidate_exported(id)` | a work candidate from the private database was saved to the shared one; only a trace stays here |
 
+- **Read log.** `search`, `multi_search`, `recent`, `get`, `by_chat` and `graph` write one row
+  to `memohub.read_log` per call: time, function, client, number of results (`total` for
+  searches, 1/0 for `get`), search mode. Never the query text or note ids. A nested read
+  (`multi_search` runs `search` per query) is logged once. The client is `memohub.client` when
+  the caller sets it in the same execute_sql call (`set local memohub.client = 'claude-code';
+  select memohub.multi_search(...)`; values: the note `source`, plus `/<device>` when known),
+  `api:<members.label>` in the RPC API, otherwise `app:<application_name>` or `unknown`. In a
+  read-only transaction nothing is logged, and logging never fails a read. The log is not part
+  of the backup. Migration `20261211120000_read_log.sql`.
 - No other queries on `memohub.*` tables: no `insert/update/delete`, no DDL. Deletion is only
   `forget()` at the user's explicit request.
 - Fixable errors come back as `{"ok": false, "error": ...}` with a hint. Show them to the user or
