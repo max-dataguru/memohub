@@ -213,6 +213,9 @@ keeps everything on the Mac but writes weak notes on long chats. `MODEL=claude:s
 headless Claude Code (`claude -p`, no tools, no saved session) on your Claude login: much better
 notes, and the chats go to Anthropic, so allow only sources you would send there anyway (Claude
 Code chats already are). It counts against your plan's limits; `MAX_CHATS` (10) caps a run.
+The nightly job cannot renew the interactive login, which expires; run `claude setup-token` and
+keep the token it prints in `~/.memohub/claude.token` (mode 600), and the distiller passes it to
+`claude -p`. A run that hits a login error stops and says so in `distill.log`.
 `scripts/distill.py status` shows the last run, candidates waiting and the list price; three
 failed runs in a row pause it until `scripts/distill.py resume`. To compare models on your own
 chats first, use `scripts/distill-eval.py`.

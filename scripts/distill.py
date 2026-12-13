@@ -52,6 +52,8 @@ MAX_NOTES = 3             # per chat
 MIN_CONFIDENCE = 0.5      # weaker proposals are dropped before they reach the database
 MIN_TAIL_CHARS = 400      # a shorter tail after the last save has nothing new worth a model call
 MSG_CHARS = 4000          # long tool output and pasted files are cut
+POOL_NOTES = 12           # related notes already in memory, shown so the model adds to them instead of retelling
+POOL_QUERY_CHARS = 200    # multi_search takes queries up to 200 characters
 SAVE_REQUEST = re.compile(r"(^|[\s/:])tomemo\b|запомни итог|remember the summary"
                           r"|(сохрани|запиши|добавь)\w*\b.{0,40}\b(memohub|мемохаб)"
                           r"|save\b.{0,30}\bmemohub", re.I | re.S)
@@ -67,6 +69,8 @@ Skip routine work: commands, debugging steps, file edits, test runs, anything th
 A chat that ran in a code repository is partly recorded there already. What was built, merged or released, and what the code, its docs and the assistant's project memory describe (architecture, how a feature works, setup, access, commands, deploy procedures), is not worth a note. What did not reach the repository is: work plans and next steps, problems and challenges still open, ideas and changes that were discussed but not built, deferred or not started, options rejected with the reason, decisions waiting for someone's answer, agreements with people. If everything in the chat was built and documented, return an empty list.
 
 One note per topic, with every decision on that topic in it; never split a topic across notes or repeat a point in two notes. Most chats have one topic. At most {max} notes. Notes already saved from this chat are listed; do not propose them again.
+
+Notes already in memory on related topics are listed too. Do not retell them: propose a note only for what the chat adds to them (a new decision, a changed one, a new open question), and name the note it updates in body_md. If the chat adds nothing to them, return an empty list.
 
 Each note:
 - title: specific, under 120 characters;
@@ -176,6 +180,28 @@ def call(conf, fn, *args):
 
 # ---------------------------------------------------------------- model
 
+class ModelUnavailable(RuntimeError):
+    """The model cannot be called at all (login expired, no access): every chat would fail the same
+    way, so the run stops instead of marking each chat failed."""
+
+
+AUTH_ERROR = re.compile(r"authenticat|log ?in|setup-token|oauth|unauthori[sz]ed|\b401\b", re.I)
+
+
+def claude_env():
+    """Environment for claude -p. launchd jobs cannot renew the interactive login, so a long-lived
+    token from `claude setup-token` can be kept in ~/.memohub/claude.token (mode 600)."""
+    env = dict(os.environ)
+    path = os.path.join(HOME, "claude.token")
+    if not env.get("CLAUDE_CODE_OAUTH_TOKEN") and os.path.exists(path):
+        if os.stat(path).st_mode & 0o077:
+            raise ModelUnavailable("claude.token is readable by others: chmod 600 it")
+        token = open(path, encoding="utf-8").read().strip()
+        if token:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    return env
+
+
 def ask_claude(model, system, user):
     cwd = os.path.join(STATE, "claude-cwd")
     os.makedirs(cwd, exist_ok=True)
@@ -183,13 +209,17 @@ def ask_claude(model, system, user):
                         "--tools", "", "--strict-mcp-config", "--setting-sources", "",
                         "--no-session-persistence", "--output-format", "json",
                         "--json-schema", json.dumps(SCHEMA)],
-                       input=user, capture_output=True, text=True, cwd=cwd, timeout=900)
+                       input=user, capture_output=True, text=True, cwd=cwd, timeout=900, env=claude_env())
     try:
         d = json.loads(r.stdout)
     except ValueError:
         raise RuntimeError("claude: %s" % (r.stderr.strip() or r.stdout.strip())[-200:])
     if d.get("is_error") or not isinstance(d.get("structured_output"), dict):
-        raise RuntimeError("claude: %s" % (d.get("subtype") or "no structured output"))
+        # subtype stays "success" on most errors; the reason is in result
+        reason = str(d.get("result") or d.get("subtype") or "no structured output").strip()
+        if d.get("is_error") and AUTH_ERROR.search(reason):
+            raise ModelUnavailable("claude: %s" % reason[:300])
+        raise RuntimeError("claude: %s" % reason[:200])
     return d["structured_output"].get("notes") or [], float(d.get("total_cost_usd") or 0)
 
 
@@ -248,7 +278,40 @@ def project_of(hint, spaces):
     return found[0] if len(found) == 1 else None
 
 
-def build_input(chat, pending, catalog, max_chars):
+def pool_query(tail):
+    """What the chat is about, for finding related notes: its first user message after the last save."""
+    for m in tail:
+        if m["role"] == "user":
+            text = " ".join(m["content"].split())
+            if text:
+                return text[:POOL_QUERY_CHARS]
+    return None
+
+
+def related_notes(conf, tail, catalog, hint=None):
+    """Titles of notes already in memory that the chat may repeat: in this database and, from the
+    private one, the shared one, within the chat's project when its folder names one."""
+    q = pool_query(tail)
+    if not q:
+        return []
+    match = project_of(hint, catalog)
+    targets = [conf["TARGET"]] + (["shared"] if conf["TARGET"] == "private" else [])
+    seen, out = set(), []
+    for t in targets:
+        try:
+            r = call(dict(conf, TARGET=t), "multi_search", q, None, match[0] if match else None,
+                     match[1] if match else None, None, POOL_NOTES)
+        except Exception as e:  # noqa: BLE001 - without the pool the run still works, only with more repeats
+            log("related notes not read (%s): %s" % (t, str(e)[:120]))
+            continue
+        for it in r.get("items") or []:
+            if it.get("id") not in seen and it.get("title"):
+                seen.add(it.get("id"))
+                out.append((it.get("score") or 0, "%s (%s)" % (it["title"], it.get("date") or "?")))
+    return [title for _, title in sorted(out, key=lambda x: -float(x[0]))[:POOL_NOTES]]
+
+
+def build_input(chat, pending, catalog, max_chars, related=None):
     """Numbered transcript after the last save request, and the capture ids it covers."""
     msgs = chat["messages"]
     start = 0
@@ -273,10 +336,12 @@ def build_input(chat, pending, catalog, max_chars):
     if match:
         folder += " (project %s in space %s)" % (match[1], match[0])
     user = ("Source: %s. Project folder: %s.\n\nCatalog (space -> projects):\n%s\n\n"
-            "Notes already saved from this chat:\n%s\n\n<transcript>\n%s\n</transcript>") % (
+            "Notes already saved from this chat:\n%s\n\n"
+            "Notes already in memory on related topics:\n%s\n\n<transcript>\n%s\n</transcript>") % (
         pending["source"], folder,
         json.dumps(spaces, ensure_ascii=False),
         "\n".join("- " + t for t in chat.get("saved_titles") or []) or "none",
+        "\n".join("- " + t for t in related or []) or "none",
         "\n\n".join(lines))
     return tail, total, user
 
@@ -352,11 +417,16 @@ def distill_chat(conf, run, pending, catalog):
         if not r.get("ok"):
             raise RuntimeError("record: %s" % r.get("error"))
         return 0, 0.0
+    related = related_notes(conf, tail, catalog, pending.get("project_hint"))
+    if related:
+        tail, size, user = build_input(chat, pending, catalog, conf["MAX_CHARS"], related)
     cost = 0.0
     try:
         notes, cost = ask(conf, SYSTEM.format(max=MAX_NOTES), user)
         cands, dropped = to_candidates(notes, tail, catalog, pending.get("project_hint"))
         cands = covered(conf, cands, max(ts(m["event_at"]) for m in tail))
+    except ModelUnavailable:
+        raise                                     # not this chat's fault: the run stops
     except Exception as e:  # noqa: BLE001 - recorded per chat; three in a row mark it failed
         call(conf, "_distill_fail", run, pending["chat_ref"], str(e)[:300], cost)
         raise
@@ -391,10 +461,14 @@ def cmd_run(conf):
             try:
                 n, c = distill_chat(conf, run, p, catalog)
                 proposed, cost, chats = proposed + n, cost + c, chats + 1
+            except ModelUnavailable as e:
+                error = "%s - sign in again: claude setup-token, token into ~/.memohub/claude.token (chmod 600)" % str(e)[:200]
+                log("model unavailable, run stopped: %s" % str(e)[:200])
+                break
             except Exception as e:  # noqa: BLE001 - one bad chat must not stop the run
                 errors += 1
                 log("chat failed: %s" % str(e)[:200])
-        if pending and errors == len(pending):
+        if not error and pending and errors == len(pending):
             error = "every chat failed"
     except Exception as e:  # noqa: BLE001
         error = str(e)[:300]
