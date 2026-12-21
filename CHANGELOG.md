@@ -6,6 +6,8 @@ change both databases.
 
 ## Unreleased
 
+## v0.4.1 - 2026-12-21
+
 - Distiller: a model error now logs its reason. `claude -p` reports `subtype: success` with
   `is_error`, so since 2026-11-28 every chat logged only "claude: success" while the real cause
   was an expired Claude Code login. A login or access error now stops the run at once with a
